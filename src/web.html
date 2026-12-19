@@ -17,7 +17,85 @@ canvas{height:100%;width:100%;display:block;outline:none}
 (async()=>{
 const el=document.querySelector('canvas'),message=document.querySelector('#message');
 const gl=el.getContext('webgl2',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:false,powerPreference:'low-power'});
-if(!gl)throw Error('Для этой версии нужен браузер с WebGL 2. Откройте скачанный файл в Chrome, Firefox или Edge.');
+// The same six draw lists as WebGL. Rasterize at pixel centres, interpolating
+// depth and vertex colours. Only the two solid passes write to the z-buffer.
+function softwareRenderer(canvas,img){
+ const ctx=canvas.getContext('2d',{alpha:false});
+ const sheet=document.createElement('canvas');
+ sheet.width=img.width;sheet.height=img.height;
+ const brush=sheet.getContext('2d');
+ brush.drawImage(img,0,0);
+ const rgba=brush.getImageData(0,0,img.width,img.height).data;
+ const mask=new Uint8Array(img.width*img.height);
+ for(let i=0;i<mask.length;i++)mask[i]=rgba[4*i];
+ let frame,z;
+ return function draw(api){
+  const w=canvas.width,h=canvas.height;
+  if(!frame||frame.width!==w||frame.height!==h){
+   frame=ctx.createImageData(w,h);z=new Float32Array(w*h);
+   frame.data.fill(255);
+  }
+  const pixels=frame.data;
+  const v=new Float32Array(api.memory.buffer,api.verts(),api.part(5)*8);
+  const c=new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
+  let i=0;
+  for(let pass=0;pass<6;pass++){
+   const depth=pass===1||pass===4,end=api.part(pass)*8;
+   if(depth)z.fill(1);
+   for(;i<end;i+=24){
+    const ax=(1+v[i])*w/2,ay=(1-v[i+1])*h/2;
+    const bx=(1+v[i+8])*w/2,by=(1-v[i+9])*h/2;
+    const cx=(1+v[i+16])*w/2,cy=(1-v[i+17])*h/2;
+    const k=i*4+28,r=c[k],g=c[k+1],b=c[k+2],a=c[k+3]/255;
+    // Atlas sprites are axis-aligned pairs of triangles. Sample once per pixel.
+    if(v[i+5]!==4/2048||v[i+6]!==4/1024){
+     const u=v[i+5]*2048-.5,t=v[i+6]*1024-.5;
+     const du=(v[i+21]-v[i+5])*2048/(cx-ax),dt=(v[i+22]-v[i+6])*1024/(cy-ay);
+     i+=24;
+     const left=Math.max(0,Math.round(ax)),right=Math.min(w,Math.round(cx));
+     for(let y=Math.max(0,Math.round(ay));y<Math.min(h,Math.round(cy));y++){
+      const sy=t+(y+.5-ay)*dt,j=Math.floor(sy),fy=sy-j;
+      for(let x=left;x<right;x++){
+       const sx=u+(x+.5-ax)*du,l=Math.floor(sx),fx=sx-l,m=j*2048+l;
+       const alpha=a/255*((1-fy)*((1-fx)*mask[m]+fx*mask[m+1])+fy*((1-fx)*mask[m+2048]+fx*mask[m+2049]));
+       const p=(y*w+x)*4;
+       pixels[p]+=(r-pixels[p])*alpha;
+       pixels[p+1]+=(g-pixels[p+1])*alpha;
+       pixels[p+2]+=(b-pixels[p+2])*alpha;
+      }
+     }
+     continue;
+    }
+    const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,det=dx*ey-dy*ex;
+    if(!det)continue;
+    const left=Math.max(0,Math.round(Math.min(ax,bx,cx))),right=Math.min(w,Math.round(Math.max(ax,bx,cx)));
+    const top=Math.max(0,Math.round(Math.min(ay,by,cy))),bottom=Math.min(h,Math.round(Math.max(ay,by,cy)));
+    for(let y=top;y<bottom;y++){
+     for(let x=left;x<right;x++){
+      const X=x+.5-ax,Y=y+.5-ay;
+      const s=(X*ey-Y*ex)/det,t=(Y*dx-X*dy)/det;
+      if(s<0||t<0||s+t>1)continue;
+      const p=y*w+x;
+      if(depth){
+       const d=v[i+2]*(1-s-t)+s*v[i+10]+t*v[i+18];
+       if(d>z[p]+1e-7)continue;
+       z[p]=d;
+      }
+      const alpha=a*(1-s-t)+(s*c[k+35]+t*c[k+67])/255;
+      for(let channel=0;channel<3;channel++){
+       const j=k+channel,q=p*4+channel;
+       pixels[q]+=(c[j]*(1-s-t)+c[j+32]*s+c[j+64]*t-pixels[q])*alpha;
+      }
+     }
+    }
+   }
+  }
+  ctx.putImageData(frame,0,0);
+ };
+}
+let img=new Image();img.src='data:image/png;base64,___ATLAS___';await img.decode();
+const drawCPU=gl?null:softwareRenderer(el,img);
+if(gl){
 const vs=`#version 300 es
 layout(location=0) in vec3 p;
 layout(location=1) in vec2 uv0;
@@ -50,11 +128,11 @@ let vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
 for(let [n,c,t,norm,offset] of [[0,3,gl.FLOAT,false,0],[1,2,gl.FLOAT,false,20],[2,4,gl.UNSIGNED_BYTE,true,28]]){
  gl.enableVertexAttribArray(n);gl.vertexAttribPointer(n,c,t,norm,32,offset);
 }
-let img=new Image();img.src='data:image/png;base64,___ATLAS___';await img.decode();
 const atlas=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,img);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LEQUAL);
+}
 const bin=Uint8Array.from(atob('___WASM___'),v=>v.charCodeAt(0));
 let {instance}=await WebAssembly.instantiate(bin,{env:{sinf:Math.sin,cosf:Math.cos}}),api=instance.exports;
 api.__wasm_call_ctors();
@@ -118,14 +196,15 @@ el.addEventListener('webglcontextlost',e=>{e.preventDefault();blur();message.tex
 function frame(t){
  const dt=last?Math.min(.18,(t-last)*.001):.016;last=t;
  let w=Math.max(1,el.clientWidth),h=Math.max(1,el.clientHeight);
- let dpr=Math.min(devicePixelRatio||1,2.4,Math.sqrt(3600000/(w*h))),iw=Math.round(w*dpr),ih=Math.round(h*dpr);
- if(el.width!==iw||el.height!==ih){el.width=iw;el.height=ih;gl.viewport(0,0,iw,ih);}
+ let dpr=Math.min(devicePixelRatio||1,2.4,Math.sqrt((gl?3600000:800000)/(w*h))),iw=Math.round(w*dpr),ih=Math.round(h*dpr);
+ if(el.width!==iw||el.height!==ih){el.width=iw;el.height=ih;if(gl)gl.viewport(0,0,iw,ih);}
  if(held&&t>repeat){api.act(held);repeat=t+100;}
  api.frame(dt,w/h,touch);play(api.get(0));
  if(best!==api.get(1)||prefs!==api.get(2)){
   best=api.get(1);prefs=api.get(2);
   try{localStorage.setItem('orbita-best',best);localStorage.setItem('orbita-prefs',prefs);}catch(e){}
  }
+ if(drawCPU){drawCPU(api);requestAnimationFrame(frame);return;}
  gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(api.memory.buffer,api.verts(),api.part(5)*32),gl.DYNAMIC_DRAW);
  gl.clearColor(.03,.06,.12,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  let from=0;
