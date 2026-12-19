@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Орбита · Объёмная головоломка</title>
+<meta name="theme-color" content="#070e22"><link rel="icon" href="data:image/x-icon;base64,___ICON___">
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{overflow:hidden;margin:0;height:100%;background:#070e22;color:#e3fcff;font-family:system-ui}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{height:100%;width:100%;display:block;outline:none}
+#message{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;padding:30px;text-align:center;line-height:1.55}
+</style></head>
+<body><canvas id="screen" aria-label="Орбита. Нажмите пробел для старта. Клавиша H открывает управление." tabindex="0"></canvas>
+<div id="message">ОРБИТА</div>
+<script>
+'use strict';
+(async()=>{
+const el=document.querySelector('canvas'),message=document.querySelector('#message');
+const gl=el.getContext('webgl2',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:false,powerPreference:'low-power'});
+if(!gl)throw Error('Для этой версии нужен браузер с WebGL 2. Откройте скачанный файл в Chrome, Firefox или Edge.');
+const vs=`#version 300 es
+layout(location=0) in vec3 p;
+layout(location=1) in vec2 uv0;
+layout(location=2) in vec4 color0;
+out vec2 uv;out vec4 color;
+void main(){gl_Position=vec4(p.xy,p.z*2.-1.,1.);uv=uv0;color=color0;}`;
+const fs=`#version 300 es
+precision highp float;
+in vec2 uv;in vec4 color;uniform sampler2D atlas;out vec4 outColor;
+void main(){
+ vec2 d=min(fwidth(uv)*.225,vec2(1.7/2048.,1.7/1024.));
+ float a;
+ if(uv.x>.133||uv.y>.251){
+   vec2 b=vec2(d.x,-d.y);
+   a=.25*(textureLod(atlas,uv+d,0.).r+textureLod(atlas,uv-d,0.).r+
+          textureLod(atlas,uv+b,0.).r+textureLod(atlas,uv-b,0.).r);
+ }else a=textureLod(atlas,uv,0.).r;
+ outColor=vec4(color.rgb,color.a*a);
+}`;
+let program=gl.createProgram();
+function shader(source,type){
+ let sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);
+ if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
+ gl.attachShader(program,sh);
+}
+shader(vs,gl.VERTEX_SHADER);shader(fs,gl.FRAGMENT_SHADER);gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+let vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+for(let [n,c,t,norm,offset] of [[0,3,gl.FLOAT,false,0],[1,2,gl.FLOAT,false,20],[2,4,gl.UNSIGNED_BYTE,true,28]]){
+ gl.enableVertexAttribArray(n);gl.vertexAttribPointer(n,c,t,norm,32,offset);
+}
+let img=new Image();img.src='data:image/png;base64,___ATLAS___';await img.decode();
+const atlas=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,img);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LEQUAL);
+const bin=Uint8Array.from(atob('___WASM___'),v=>v.charCodeAt(0));
+let {instance}=await WebAssembly.instantiate(bin,{env:{sinf:Math.sin,cosf:Math.cos}}),api=instance.exports;
+api.__wasm_call_ctors();
+let best=0,prefs=7;
+try{best=Number(localStorage.getItem('orbita-best'))||0;prefs=Number(localStorage.getItem('orbita-prefs')??7)}catch(e){}
+api.init(best,prefs,Math.random()*2147483647);
+const touch=matchMedia('(pointer:coarse)').matches;
+let last=0,audio=null,held=0,repeat=0,gesture=null;
+function unlock(){
+ try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch(e){}
+}
+function play(kind){
+ if(!audio||!kind)return;
+ const voices=[[],[370],[523,659],[146,98],[523,659,784,1047],[1047,784,523,392],[660],[392,311,262,196],[196,165]];
+ voices[kind].forEach((freq,i)=>{
+  let env=audio.createGain(),v=audio.createOscillator(),t=audio.currentTime+i*(kind===7?.13:.056),duration=kind===1?.06:kind===3?.115:.22;
+  v.type=kind===3?'triangle':'sine';v.frequency.value=freq;v.connect(env);env.connect(audio.destination);
+  env.gain.setValueAtTime(.0001,t);env.gain.exponentialRampToValueAtTime(.084,t+.007);env.gain.exponentialRampToValueAtTime(.0001,t+duration);
+  v.start(t);v.stop(t+duration+.01);
+ });
+}
+let toast;
+function show(txt){message.textContent=txt;clearTimeout(toast);toast=setTimeout(()=>message.textContent='',2100);}
+function go(a){
+ if(a===21){
+  try{
+   const task=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+   task.catch(()=>show('Полный экран недоступен в этом браузере.'));
+  }catch(e){show('Браузер не поддерживает полный экран.');}
+  return;
+ }
+ api.act(a);
+ if(a>=1&&a<=4){held=a;repeat=performance.now()+240;}
+}
+document.addEventListener('fullscreenchange',()=>api.fullscreen(!!document.fullscreenElement));
+const keys={ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2,KeyW:3,ArrowUp:3,KeyS:4,ArrowDown:4,KeyX:5,KeyY:6,KeyZ:7,KeyQ:8,KeyE:9,Space:10,ShiftLeft:11,ShiftRight:11,KeyF:12,Enter:13,NumpadEnter:13,Escape:14,KeyP:15,KeyM:16,KeyH:17,F1:17,KeyO:18,F11:21,KeyV:27};
+function release(){held=0;api.act(-1);}
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||!keys[e.code])return;e.preventDefault();if(!e.repeat){unlock();go(keys[e.code]);}});
+addEventListener('keyup',e=>{if(keys[e.code]===held)held=0;if(keys[e.code]===11)api.act(-1);});
+function hit(e){
+ const r=el.getBoundingClientRect();return api.mouse((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+}
+el.addEventListener('pointerdown',e=>{
+ e.preventDefault();unlock();el.setPointerCapture(e.pointerId);let a=hit(e);
+ if(a)go(a);
+ else if(api.get(4)===0&&api.get(3)<2)gesture={x:e.clientX,y:e.clientY,id:e.pointerId};
+});
+el.addEventListener('pointermove',e=>{
+ let button=hit(e);el.style.cursor=button?'pointer':'default';
+ if(!gesture||gesture.id!==e.pointerId)return;
+ let dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
+ if(Math.max(Math.abs(dx),Math.abs(dy))>=Math.min(33,el.clientWidth/11)){
+  api.act(Math.abs(dx)>Math.abs(dy)?(dx>0?2:1):(dy>0?4:3));gesture.x=e.clientX;gesture.y=e.clientY;
+ }
+});
+function stop(e){release();gesture=null;if(e.pointerType!=='mouse')api.mouse(-1,-1);}
+el.addEventListener('pointerup',stop);el.addEventListener('pointercancel',stop);el.addEventListener('pointerleave',()=>api.mouse(-1,-1));el.addEventListener('contextmenu',e=>e.preventDefault());
+function blur(){release();api.act(-2);last=0;}
+addEventListener('blur',blur);document.addEventListener('visibilitychange',()=>{if(document.hidden)blur();});
+el.addEventListener('webglcontextlost',e=>{e.preventDefault();blur();message.textContent='Графический контекст потерян. Откройте игру заново.';});
+function frame(t){
+ const dt=last?Math.min(.18,(t-last)*.001):.016;last=t;
+ let w=Math.max(1,el.clientWidth),h=Math.max(1,el.clientHeight);
+ let dpr=Math.min(devicePixelRatio||1,2.4,Math.sqrt(3600000/(w*h))),iw=Math.round(w*dpr),ih=Math.round(h*dpr);
+ if(el.width!==iw||el.height!==ih){el.width=iw;el.height=ih;gl.viewport(0,0,iw,ih);}
+ if(held&&t>repeat){api.act(held);repeat=t+100;}
+ api.frame(dt,w/h,touch);play(api.get(0));
+ if(best!==api.get(1)||prefs!==api.get(2)){
+  best=api.get(1);prefs=api.get(2);
+  try{localStorage.setItem('orbita-best',best);localStorage.setItem('orbita-prefs',prefs);}catch(e){}
+ }
+ gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(api.memory.buffer,api.verts(),api.part(5)*32),gl.DYNAMIC_DRAW);
+ gl.clearColor(.03,.06,.12,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ let from=0;
+ for(let i=0;i<6;i++){
+  if(i===1||i===4){gl.enable(gl.DEPTH_TEST);gl.clear(gl.DEPTH_BUFFER_BIT);}
+  else gl.disable(gl.DEPTH_TEST);
+  let end=api.part(i);if(end>from)gl.drawArrays(gl.TRIANGLES,from,end-from);from=end;
+ }
+ requestAnimationFrame(frame);
+}
+message.textContent='';requestAnimationFrame(frame);
+})().catch(err=>{document.querySelector('#message').textContent=err.message;console.error(err);});
+</script>
+<!-- Font licenses
+___CREDITS___
+-->
+</body></html>
