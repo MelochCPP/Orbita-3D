@@ -8,7 +8,7 @@
 [![Скачать веб-версию](https://img.shields.io/badge/Web-WebGL_2-14b8a6?style=for-the-badge)](https://github.com/MelochCPP/Orbita-3D/releases/download/v1.0.0/Orbita-Web.zip)
 [![Исходники на C++17](https://img.shields.io/badge/C%2B%2B-17-8256d0?style=for-the-badge)](src/)
 
-[Запуск](#запуск) · [Как играть](docs/PLAY.md) · [Управление](#управление) · [Технологии](#технологии) · [Сборка](BUILD.md)
+**[Играть в браузере →](https://melochcpp.github.io/Orbita-3D/web/)** · [Запуск](#запуск) · [Как играть](docs/PLAY.md) · [Управление](#управление) · [Технологии](#технологии) · [Сборка](BUILD.md)
 
 <img src="docs/images/orbita.png" width="100%" alt="Стартовая позиция Орбиты с бирюзовой фигурой над полем и картой места посадки">
 
@@ -22,6 +22,8 @@
 | --- | --- | --- |
 | Windows 10 или 11, x64 | [Orbita-Windows-x64.zip](https://github.com/MelochCPP/Orbita-3D/releases/download/v1.0.0/Orbita-Windows-x64.zip) · 31,1 МиБ | Распакуй папку целиком и запусти `Orbita.exe`. Оставь рядом папку `rtx`. |
 | Браузер на ПК или телефоне | [Orbita-Web.zip](https://github.com/MelochCPP/Orbita-3D/releases/download/v1.0.0/Orbita-Web.zip) · менее 1 МиБ | Распакуй и открой `Orbita.html` в браузере с WebGL 2 и WebAssembly. |
+
+На сайте и в текущей ветке проекта при отсутствии WebGL 2 игра автоматически переходит на программную отрисовку через Canvas 2D. В этом режиме возможна более низкая частота кадров. Для архива v1.0.0 по-прежнему нужен WebGL 2.
 
 Уже клонировал проект? Открой [web/index.html](web/index.html) локально. Веб-версия работает без сервера и интернета. [Контрольные суммы сборок](SHA256SUMS) · [Все выпуски](https://github.com/MelochCPP/Orbita-3D/releases)
 
