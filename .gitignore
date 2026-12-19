@@ -1,0 +1,11 @@
+/build/
+/release/
+/Orbita.html
+*.obj
+*.o
+*.pdb
+__pycache__/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
